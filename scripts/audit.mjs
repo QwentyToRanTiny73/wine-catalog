@@ -183,6 +183,30 @@ async function checkBaza(page, label, width) {
     fail(label + ': фильтр парных измерений');
   } else pass(label + ': парные измерения без пропусков');
   await runAxe(page, label + ' [сравнение и статистика]');
+  await page.locator('#comparison summary').click();
+  await page.locator('[name=mode][value=groups]').check();
+  await page.locator('#stats-group').selectOption('variety');
+  const grouped = await page.locator('.group-count').allTextContents();
+  if (grouped.reduce((n, text) => n + Number(text.split('/')[1]), 0) !== rows) fail(label + ': неверный размер групп');
+  else pass(label + ': каждый образец учтён в одной группе');
+  await runAxe(page, label + ' [сравнение групп]');
+
+  await page.locator('[name=mode][value=correlation]').check();
+  await page.locator('#stats-y').selectOption('titratedAcidity');
+  await page.reload({ waitUntil: 'networkidle' });
+  const points = await page.locator('.plot-dot').count();
+  if (!points || points !== await page.locator('#plot-sample option').count() ||
+      await page.locator('#stats-correlation dd').count() !== 2) fail(label + ': не восстановилась корреляция');
+  else pass(label + ': диаграмма и два коэффициента восстановлены по ссылке');
+  await page.locator('#plot-sample').selectOption({ index: 1 });
+  await page.locator('.point-picker button').click();
+  if (!await page.locator('#sample-dialog').isVisible()) fail(label + ': карточка из диаграммы не открылась');
+  else pass(label + ': переход из диаграммы в карточку');
+  await page.keyboard.press('Escape');
+  await runAxe(page, label + ' [корреляция]');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#export-xlsx').click()]);
+  if (await file.failure() || !file.suggestedFilename().endsWith('.xlsx')) fail(label + ': ошибка выгрузки Excel');
+  else pass(label + ': скачивание Excel');
 
 }
 

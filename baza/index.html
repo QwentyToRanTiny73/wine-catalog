@@ -16,7 +16,7 @@
           <span class="num">{{stats.samples}}</span> {{stats.samplesWord}} ·
           <span class="num">{{stats.varieties}}</span> {{stats.varietiesWord}} ·
           урожаи <span class="num">{{stats.yearFrom}}–{{stats.yearTo}}</span>.
-          Нажмите на номер образца, чтобы открыть его полный аналитический состав.
+          Нажмите на номер образца, чтобы открыть его полный аналитический состав. Значения приведены по данным лаборатории.
         </p>
       </div>
 
@@ -99,26 +99,50 @@
         </form>
 
         <details class="analysis stats" id="stats">
-          <summary><!--@icon chart-->Статистика выборки<!--@icon arrowRight--></summary>
-          <div class="analysis__body stats-layout">
-            <div>
-              <label for="stats-metric">Показатель</label>
-              <select id="stats-metric"></select>
-              <p id="stats-count" role="status"></p>
-              <dl class="stats-values" id="stats-values"></dl>
-              <p class="stats-guide">Расчёт по текущим фильтрам. Каждый образец учитывается один раз. Пропуски исключены. При чётном числе измерений медиана равна среднему двух центральных значений.</p>
+          <summary><!--@icon chart-->Статистика выборки <span class="stats-caption">Группы и корреляция</span><!--@icon arrowRight--></summary>
+          <div class="analysis__body">
+            <fieldset class="stats-modes">
+              <legend class="visually-hidden">Вид анализа</legend>
+              <label><input type="radio" name="mode" value="summary" checked />Сводка</label>
+              <label><input type="radio" name="mode" value="groups" />По группам</label>
+              <label><input type="radio" name="mode" value="correlation" />Корреляция</label>
+            </fieldset>
+            <div class="stats-controls">
+              <div>
+                <label for="stats-metric" id="metric-label">Показатель</label>
+                <select id="stats-metric"></select>
+              </div>
+              <div id="group-control" hidden>
+                <label for="stats-group">Группировать по</label>
+                <select id="stats-group"></select>
+              </div>
+              <div id="y-control" hidden>
+                <label for="stats-y">Показатель Y</label>
+                <select id="stats-y"></select>
+              </div>
             </div>
-            <figure class="distribution" id="distribution">
-              <figcaption id="distribution-title"></figcaption>
-              <ol id="distribution-bars"></ol>
-            </figure>
+            <p id="stats-count" role="status"></p>
+            <div class="stats-layout" id="stats-summary">
+              <div>
+                <dl class="stats-values" id="stats-values"></dl>
+                <p class="stats-guide">Расчёт по текущим фильтрам. Каждый образец учитывается один раз. Пропуски исключены. При чётном числе измерений медиана равна среднему двух центральных значений.</p>
+              </div>
+              <figure class="distribution" id="distribution">
+                <figcaption id="distribution-title"></figcaption>
+                <ol id="distribution-bars"></ol>
+              </figure>
+            </div>
+            <div id="stats-groups" hidden></div>
+            <div id="stats-correlation" hidden></div>
           </div>
         </details>
 
         <div class="results-bar">
           <p id="result-count" class="results-bar__count" role="status" aria-live="polite"></p>
-          <p class="results-bar__hint muted">Значения — как в исходных данных лаборатории</p>
+          <button type="button" class="button button--ghost" id="export-xlsx" disabled><!--@icon download-->Скачать Excel</button>
         </div>
+
+        <p id="export-status" class="muted" role="status"></p>
 
         <noscript>
           <p class="notice">Для поиска и просмотра образцов включите JavaScript в браузере.</p>

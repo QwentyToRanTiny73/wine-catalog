@@ -26,6 +26,10 @@ const table = $('#samples');
 const emptyNote = $('#empty');
 const countNote = $('#result-count');
 const sortSelect = $('#f-sort');
+const exportButton = $('#export-xlsx');
+const exportStatus = $('#export-status');
+let selection = [];
+let exporting = false;
 const dialog = $('#sample-dialog');
 const dlgBody = $('#dlg-body');
 
@@ -164,6 +168,9 @@ function updateCounts() {
 function render() {
   updateCounts();
   const rows = sortSamples(filterSamples(SAMPLES, state), state.sort, state.dir);
+  selection = rows;
+  exportButton.disabled = exporting || !rows.length;
+  if (!exporting) exportStatus.textContent = '';
   stats.update(rows);
   tbody.replaceChildren(...rows.map((s) => ROWS.get(s.id)));
 
@@ -183,8 +190,7 @@ function render() {
 
 function syncUrl() {
   const params = new URLSearchParams(writeState(state));
-  const metric = stats.metric();
-  if (metric) params.set('metric', metric);
+  for (const [key, value] of Object.entries(stats.query())) params.set(key, value);
   const pair = comparison.query();
   if (pair) params.set('compare', pair);
   const url = window.location.pathname + (params.size ? '?' + params : '') + window.location.hash;
@@ -294,7 +300,35 @@ function debounce(fn, ms) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
+async function download() {
+  // Пользователь мог нажать сразу после ввода запроса, до срабатывания debounce.
+  if (state.q !== form.elements.q.value) {
+    state.q = form.elements.q.value;
+    render();
+  }
+  if (!selection.length || exporting) return;
+  const snapshot = {
+    rows: selection, state: { ...state }, view: stats.query(),
+    fields: data.fields, metrics, notes, source: data.source,
+  };
+  exporting = true;
+  exportButton.disabled = true;
+  exportStatus.textContent = 'Готовим файл Excel…';
+  try {
+    const { exportSelection } = await import('../lib/export.js');
+    await exportSelection(snapshot);
+    exportStatus.textContent = `Файл подготовлен. Образцов в выгрузке: ${snapshot.rows.length}.`;
+  } catch (error) {
+    console.error(error);
+    exportStatus.textContent = 'Не удалось создать файл. Проверьте соединение и повторите выгрузку.';
+  } finally {
+    exporting = false;
+    exportButton.disabled = !selection.length;
+  }
+}
+
 function bindEvents() {
+  exportButton.addEventListener('click', download);
   form.addEventListener('submit', (e) => e.preventDefault());
   form.elements.q.addEventListener('input', debounce(() => { state.q = form.elements.q.value; render(); }, 200));
   for (const key of Object.keys(SELECT_FILTERS)) {
@@ -334,7 +368,7 @@ function bindEvents() {
 
 const metrics = data.fields.filter((f) => f.block === BLOCKS.analytic && (f.type === 'number' || f.type === 'int'));
 const comparison = initComparison({ byId: BY_ID, metrics, notes, syncUrl });
-const stats = initStats(metrics, syncUrl);
+const stats = initStats(metrics, syncUrl, openSample);
 buildHead();
 fillSelects();
 bindEvents();

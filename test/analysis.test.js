@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { difference, readPair, summarize } from '../src/lib/analysis.js';
+import { correlate, difference, readPair, summarize, summarizeGroups } from '../src/lib/analysis.js';
 import { BLOCKS } from '../src/lib/domain.js';
 
 test('пара в ссылке: только разные образцы из базы, порядок А и Б сохраняется', () => {
@@ -55,5 +55,42 @@ test('для каждого показателя лаборатории расп
       });
       assert.equal(bin.count, inBin.length, field.key);
     }
+  }
+});
+
+test('сравнение групп не дублирует купажи и сохраняет пропуски', () => {
+  const rows = [
+    { varieties: ['А', 'Б'], harvestYear: 2020, ph: 3.2 },
+    { varieties: ['Б', 'А'], harvestYear: 2019, ph: 3.4 },
+    { varieties: [], harvestYear: 2019, wineDistrict: 'Юг' },
+  ];
+  const byVariety = summarizeGroups(rows, 'ph', 'variety');
+  assert.equal(byVariety.length, 2);
+  assert.equal(byVariety.find((g) => g.label === 'А + Б').median, 3.3);
+  assert.deepEqual(rows[1].varieties, ['Б', 'А']);
+  const years = summarizeGroups(rows, 'ph', 'year');
+  assert.deepEqual(years.map((g) => [g.label, g.count, g.missing]), [['2019', 1, 1], ['2020', 1, 0]]);
+  assert.equal(summarizeGroups(rows, 'ph', 'district').find((g) => g.label === 'Юг').median, null);
+});
+
+test('Пирсон и Спирмен используют только полные пары и сохраняют нулевые значения', () => {
+  const result = correlate([{ x: 0, y: 3 }, { x: 2, y: 1 }, { x: 3, y: 0 }, { x: null, y: 4 }, { x: 4 }], 'x', 'y');
+  assert.equal(result.pairs.length, 3);
+  assert.equal(result.r, -1);
+  assert.equal(result.rho, -1);
+});
+
+test('средние ранги Спирмена при совпадениях, отличия от Пирсона', () => {
+  const result = correlate([{ x: 1, y: 1 }, { x: 1, y: 2 }, { x: 3, y: 3 }, { x: 4, y: 4 }], 'x', 'y');
+  assert.ok(Math.abs(result.rho - Math.sqrt(0.9)) < 1e-12);
+  assert.ok(Math.abs(result.r - 5.5 / Math.sqrt(33.75)) < 1e-12);
+});
+
+test('корреляция без достаточного числа пар или вариации не выдаёт ложный ноль', () => {
+  for (const xs of [[], [0], [1, 2], [0.1, 0.1, 0.1]]) {
+    const result = correlate(xs.map((x, y) => ({ x, y })), 'x', 'y');
+    assert.ok(result.reason);
+    assert.equal(result.r, null);
+    assert.equal(result.rho, null);
   }
 });

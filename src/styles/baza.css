@@ -204,7 +204,8 @@ html:has(dialog[open]) { overflow: hidden; }
 /* Сводка пересчитывается только при открытой панели. */
 .stats { margin-top: 1rem; border-color: var(--khaki-line); }
 .stats summary { background: var(--khaki-tint); color: var(--khaki-text); }
-.stats-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1rem 2rem; }
+.stats-layout:not([hidden]) { display: grid; }
+.stats-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1rem 2rem; }
 #stats-count { font-size: 0.9375rem; margin-block: 0.6rem; }
 .stats-values { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; margin: 1rem 0; }
 .stats-values dt, .stats-guide { color: var(--text-2); font-size: 0.875rem; }
@@ -223,4 +224,85 @@ html:has(dialog[open]) { overflow: hidden; }
   .stats-layout { grid-template-columns: minmax(0, 1fr); }
   .distribution li { grid-template-columns: 8.5rem 1fr 1.75rem; gap: 0.35rem; font-size: 0.8125rem; }
   .stats-values { column-gap: 0.75rem; }
+}
+
+/* Режимы анализа */
+.stats-caption { font-size: 0.875rem; font-weight: 400; }
+.stats-modes {
+  margin: 0 0 1rem; padding: 0; border: 0; display: flex; flex-wrap: wrap;
+  gap: 0.4rem; min-width: 0;
+}
+.stats-modes label {
+  display: inline-flex; gap: 0.4rem; align-items: center; min-height: 2.75rem;
+  padding: 0.4rem 0.8rem; cursor: pointer; border: 1px solid var(--line-strong);
+  border-radius: var(--radius); font-size: 0.9375rem;
+}
+.stats-modes label:has(:checked) {
+  background: var(--khaki-tint); color: var(--khaki-text); border-color: var(--khaki-text); font-weight: 600;
+}
+.stats-modes input { accent-color: var(--khaki-text); margin: 0; width: 1rem; height: 1rem; }
+.stats-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 1rem; }
+#stats-count { font-weight: 600; color: var(--text-2); }
+#export-status { margin-block: 0 0.75rem; font-size: 0.875rem; }
+#export-status:empty { display: none; }
+#export-xlsx:disabled { background: var(--surface-2); border-color: var(--line); color: var(--text-3); cursor: default; }
+
+/* Сравнение групп */
+.groups-table { border-spacing: 0; width: 100%; margin-top: 1rem; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.groups-table th, .groups-table td { padding: 0.5rem; border-bottom: 1px solid var(--line); text-align: right; }
+.groups-table thead th { background: var(--surface-2); }
+.groups-table th:first-child { text-align: left; }
+.groups-table tbody th { font-weight: 400; }
+.groups-table tr > :last-child { width: 29%; text-align: center; padding-inline: 1rem; }
+.groups-table td:nth-child(4) { color: var(--accent); background: var(--accent-tint); }
+.range { height: 3px; background: var(--line); position: relative; }
+.range-line, .range-dot { position: absolute; top: 50%; }
+.range-line { height: 4px; background: var(--khaki); transform: translateY(-50%); }
+.range-dot { border-radius: 50%; background: var(--accent); width: 0.75rem; height: 0.75rem; transform: translate(-50%,-50%); }
+
+/* Диаграмма рассеяния */
+#stats-correlation .stats-values { gap: 0.75rem 2rem; }
+#stats-correlation .stats-values dd { font-size: 1.4rem; color: var(--accent); }
+.scatter { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 1rem; margin-block: 1rem; }
+.plot-frame { font-size: 0.875rem; color: var(--text-2); }
+.plot {
+  position: relative; cursor: crosshair; margin: 1rem 1.6rem 2rem 3.8rem; height: clamp(13rem, 26vw, 21rem);
+  border: 1px solid var(--line-strong); border-bottom-color: var(--text-3); border-left-color: var(--text-3);
+  background: linear-gradient(to right, var(--line) 1px, transparent 1px) center / 50% 100%,
+    linear-gradient(to bottom, var(--line) 1px, transparent 1px) center / 100% 50%;
+  background-position: left top;
+}
+.plot-axis { font-variant-numeric: tabular-nums; font-size: 0.8125rem; }
+.plot-axis span { position: absolute; }
+.plot-axis--x span { top: calc(100% + 0.4rem); transform: translateX(-50%); }
+.plot-axis--y span { right: calc(100% + 0.6rem); transform: translateY(50%); }
+.plot-x { text-align: center; }
+.plot-dot {
+  position: absolute; width: 0.65rem; height: 0.65rem; border-radius: 50%; transform: translate(-50%,50%);
+  background: var(--khaki-text); opacity: 0.65; border: 1px solid var(--surface); cursor: pointer;
+}
+.plot-dot:hover { outline: 2px solid var(--accent); opacity: 1; }
+.plot-dot.is-selected { z-index: 1; background: var(--accent); width: 0.95rem; height: 0.95rem; outline: 2px solid var(--accent); opacity: 1; }
+.point-picker { align-self: center; background: var(--surface-2); border-radius: var(--radius-lg); padding: 1rem; }
+.point-picker .stats-guide, .point-info { margin: 0.75rem 0 0; }
+.point-info { font-variant-numeric: tabular-nums; font-weight: 600; margin-bottom: 0.75rem; overflow-wrap: anywhere; }
+@media (max-width: 52rem) {
+  .stats-controls, .scatter { grid-template-columns: minmax(0, 1fr); }
+  .groups-table, .groups-table tbody { display: block; }
+  .groups-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .groups-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); padding-block: 0.5rem; }
+  .groups-table th, .groups-table td { padding: 0.45rem 0; text-align: center; border: 0; }
+  .groups-table th:first-child { grid-column: span 2; font-weight: 600; overflow-wrap: anywhere; }
+  .groups-table td.group-count { text-align: right; }
+  .groups-table td.group-count::before { content: 'Есть / всего'; }
+  .groups-table td.mono { font-size: 0.8125rem; }
+  .groups-table td::before { content: attr(data-label); display: block; font: 0.75rem/1.5 var(--font-sans); color: var(--text-2); }
+  .groups-table tr > :last-child { grid-column: 1 / -1; width: 100%; padding: 0.8rem 0.4rem; }
+}
+@media (max-width: 40rem) {
+  .stats-caption { display: none; }
+  .stats-modes { gap: 0.25rem; }
+  .stats-modes label { justify-content: center; flex: auto; font-size: 0.875rem; padding-inline: 0.25rem; gap: 0.2rem; }
+  .stats-modes input { width: 0.875rem; height: 0.875rem; }
+  .point-picker { padding: 0.75rem; }
 }
