@@ -5,10 +5,10 @@ export const WHEEL = {
   size: 800,
   center: 400,
   rings: {
-    category: [70, 138],     // категории: по происхождению аромата
-    group: [138, 228],       // группы
-    descriptor: [228, 330],  // дескрипторы (на них нажимают)
-    varieties: [334, 396],   // полосы выбранных сортов: длина = интенсивность
+    category: [58, 115],     // категории: по происхождению аромата
+    group: [115, 212],       // группы
+    descriptor: [212, 337],  // дескрипторы (на них нажимают)
+    varieties: [341, 396],   // полосы выбранных сортов: длина = интенсивность
   },
 };
 
@@ -99,4 +99,21 @@ export function writeAromaState({ varieties, descriptor }) {
   if (descriptor) p.set('d', descriptor);
   const text = p.toString();
   return text ? `?${text}` : '';
+}
+
+/** Одна группа крупно. Тона остаются в порядке таксономии, координаты обзора не меняются. */
+export function expandGroup(group) {
+  const step = 360 / group.descriptors.length;
+  return group.descriptors.map((tone, index) => ({ ...tone, start: index * step, end: (index + 1) * step }));
+}
+
+/** Поиск по тону или названию группы, в том числе без «ё». */
+export function findTones(descriptors, query) {
+  const normalize = (s) => s.toLowerCase().replace(/ё/g, 'е');
+  const words = normalize(query).trim().split(/\s+/);
+  if (!words[0]) return [];
+  return descriptors.filter((d) => {
+    const text = normalize(d.name + ' ' + d.group);
+    return words.every((word) => text.includes(word));
+  });
 }

@@ -1,13 +1,16 @@
 // /aromaty/ — колесо ароматов: категории → группы → тона; сравнение до трёх сортов.
 // Данные выводятся только через textContent; innerHTML — лишь для постоянных SVG-иконок.
+import { el } from '../lib/dom.js';
 import taxonomy from '../data/aroma/taxonomy.json';
 import aroma from '../data/aroma/varieties.json';
-import { WHEEL, MAX_COMPARE, layout, arcPath, textArc, radialLabel, splitLabel, readAromaState, writeAromaState } from '../lib/wheel.js';
+import { WHEEL, MAX_COMPARE, layout, expandGroup, findTones, arcPath, textArc, radialLabel, polar, splitLabel, readAromaState, writeAromaState } from '../lib/wheel.js';
 import { plural, capitalize } from '../lib/format.js';
 import { pageUrl } from '../site/site.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const { categories, descriptors } = layout(taxonomy);
+const groups = categories.flatMap((c) => c.groups);
+const GROUP_BY_TONE = new Map(groups.flatMap((g) => g.descriptors.map((d) => [d.id, g])));
 const BY_ID = new Map(descriptors.map((d) => [d.id, d]));
 const PROFILES = aroma.varieties;            // сорт → { id тона → { intensity, evidence[] } }
 const SOURCES = aroma.sources;
@@ -22,21 +25,27 @@ const box = $('#wheel-box');
 const tip = $('#wheel-tip');
 const detailsBody = $('#details-body');
 
-let state = readAromaState(window.location.search, VARIETIES, descriptors.map((d) => d.id));
-let focusId = state.descriptor ?? descriptors[0].id;
+const groupSelect = $('#wheel-group');
+const search = $('#tone-search');
+const results = $('#tone-results');
+const state = readAromaState(window.location.search, VARIETIES, descriptors.map((d) => d.id));
+// На телефоне сразу показываем одну группу. Прямая ссылка на тон имеет приоритет.
+const requestedGroup = new URLSearchParams(location.search).get('g');
+const compactView = window.matchMedia('(max-width: 44rem)');
+const requested = groups.find((g) => g.id === requestedGroup);
+let manualView = requestedGroup === 'all' || Boolean(requested);
+let group = manualView ? requested ?? null : defaultGroup();
+if (group && state.descriptor) group = GROUP_BY_TONE.get(state.descriptor);
+let visibleTones = [];
+let focusId;
+
+function defaultGroup() {
+  if (!compactView.matches) return null;
+  const tone = state.descriptor ?? descriptors.find((d) => state.varieties.some((v) => PROFILES[v][d.id]))?.id;
+  return GROUP_BY_TONE.get(tone) ?? groups[0];
+}
 
 // ── Помощники DOM ────────────────────────────────────────────────────────
-
-function el(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === false || v === null || v === undefined) continue;
-    if (k === 'class') node.className = v;
-    else node.setAttribute(k, v === true ? '' : String(v));
-  }
-  node.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
-  return node;
-}
 
 function svgEl(tag, attrs = {}, text = null) {
   const node = document.createElementNS(NS, tag);
@@ -45,8 +54,9 @@ function svgEl(tag, attrs = {}, text = null) {
   return node;
 }
 
-const holders = (id) => VARIETIES.filter((v) => PROFILES[v][id])
-  .sort((a, b) => PROFILES[b][id].intensity - PROFILES[a][id].intensity || collator.compare(a, b));
+// Состав профилей неизменен. Сортируем один раз, включая тона без источников.
+const holders = new Map(descriptors.map(({ id }) => [id, VARIETIES.filter((v) => PROFILES[v][id])
+  .sort((a, b) => PROFILES[b][id].intensity - PROFILES[a][id].intensity || collator.compare(a, b))]));
 const seriesClass = (variety) => `series-${state.varieties.indexOf(variety) + 1}`;
 
 /** Три точки интенсивности + текст «2 из 3». */
@@ -56,7 +66,7 @@ function meter(intensity) {
   return el('span', { class: 'meter-wrap' }, dots, el('span', { class: 'meter__text' }, `${intensity} из 3`));
 }
 
-// ── Колесо: неизменная часть строится один раз ───────────────────────────
+// ── Колесо: геометрия зависит от группы ───────────────────────────
 
 const svg = svgEl('svg', {
   viewBox: `0 0 ${WHEEL.size} ${WHEEL.size}`, class: 'wheel__svg', role: 'group',
@@ -65,14 +75,12 @@ const svg = svgEl('svg', {
 const bandsLayer = svgEl('g', { class: 'bands' });
 const toneNodes = new Map();
 
-function buildWheel() {
+function overviewLayers() {
   const [c0, c1] = WHEEL.rings.category;
   const [g0, g1] = WHEEL.rings.group;
-  const [d0, d1] = WHEEL.rings.descriptor;
   const defs = svgEl('defs');
   const catLayer = svgEl('g', { class: 'ring ring--category', 'aria-hidden': 'true' });
   const groupLayer = svgEl('g', { class: 'ring ring--group', 'aria-hidden': 'true' });
-  const toneLayer = svgEl('g', { class: 'ring ring--tone' });
 
   for (const cat of categories) {
     catLayer.append(svgEl('path', { d: arcPath(c0, c1, cat.start, cat.end), class: `cat cat--${cat.id}` }));
@@ -88,29 +96,68 @@ function buildWheel() {
     }
   }
 
-  for (const d of descriptors) {
-    const node = svgEl('g', { class: 'tone', role: 'button', tabindex: '-1', 'data-id': d.id });
-    node.append(svgEl('path', { d: arcPath(d0, d1, d.start, d.end), class: 'tone__cell' }));
-    node.append(radialText(d.name, (d0 + d1) / 2, (d.start + d.end) / 2, 13, 'tone__label'));
-    toneLayer.append(node);
-    toneNodes.set(d.id, node);
-  }
-
   const center = svgEl('g', { class: 'center', 'aria-hidden': 'true' });
   center.append(svgEl('circle', { cx: WHEEL.center, cy: WHEEL.center, r: c0 - 4 }));
   center.append(svgEl('text', { x: WHEEL.center, y: WHEEL.center - 10, class: 'center__num', 'text-anchor': 'middle' }, String(descriptors.length)));
   center.append(svgEl('text', { x: WHEEL.center, y: WHEEL.center + 14, class: 'center__label', 'text-anchor': 'middle' }, 'тонов'));
 
-  svg.append(defs, catLayer, groupLayer, toneLayer, bandsLayer, center);
-  box.append(svg);
+  return [defs, catLayer, groupLayer, center];
+}
+
+// В крупном режиме горизонтальные подписи, одна группа занимает весь круг.
+function groupCenter() {
+  const center = svgEl('g', { class: 'center center--group', 'aria-hidden': 'true' });
+  const c = WHEEL.center;
+  center.append(svgEl('circle', { cx: c, cy: c, r: 111, class: `cat--${group.categoryId}` }));
+  center.append(svgEl('text', { x: c, y: c - 6, 'text-anchor': 'middle' }, shortCategory(visibleTones[0].category)));
+  const n = visibleTones.length;
+  center.append(svgEl('text', { x: c, y: c + 32, 'text-anchor': 'middle' }, `${n} ${plural(n, TONE_WORDS)}`));
+  return center;
+}
+
+function buildWheel() {
+  visibleTones = group ? expandGroup(group) : descriptors;
+  focusId = state.descriptor ?? visibleTones[0].id;
+  groupSelect.value = group?.id ?? 'all';
+  $('#wheel-title').textContent = group ? `Колесо ароматов, группа «${group.name}»` : 'Колесо ароматов: категории, группы и тона';
+  const [inner, outer] = WHEEL.rings.descriptor;
+  const startRadius = group ? WHEEL.rings.group[0] : inner;
+  const toneLayer = svgEl('g', { class: 'ring ring--tone' });
+  toneNodes.clear();
+  for (const d of visibleTones) {
+    const node = svgEl('g', { class: 'tone', role: 'button', tabindex: '-1', 'data-id': d.id });
+    node.append(svgEl('path', { d: arcPath(startRadius, outer, d.start, d.end), class: 'tone__cell' }));
+    const angle = (d.start + d.end) / 2;
+    const label = group ? horizontalText(d.name, angle)
+      : radialText(d.name, (inner + outer) / 2, angle, 15, 'tone__label');
+    node.append(label);
+    toneLayer.append(node);
+    toneNodes.set(d.id, node);
+  }
+  svg.classList.toggle('is-expanded', Boolean(group));
+  svg.replaceChildren(...(group ? [groupCenter()] : overviewLayers()), toneLayer, bandsLayer);
+  updateWheel();
+}
+
+function horizontalText(name, angle) {
+  const [x, y] = polar(224, angle);
+  const lines = splitLabel(name, 10);
+  const size = lines.some((line) => line.length > 10) ? 28 : 33;
+  return labelLines(lines, x, y, { class: 'tone__label', 'font-size': size });
 }
 
 function radialText(text, r, angle, maxChars, cls) {
-  const { x, y, rotate } = radialLabel(r, angle);
   const lines = splitLabel(text, maxChars);
-  const node = svgEl('text', { x, y, transform: `rotate(${rotate} ${x} ${y})`, class: cls, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
-  // пробел между строками: видимый текст «апельсиновая цедра», а не «апельсиноваяцедра» (WCAG 2.5.3)
-  lines.forEach((line, i) => node.append(i ? ' ' : '', svgEl('tspan', { x, dy: lines.length === 1 ? 0 : i === 0 ? '-0.55em' : '1.1em' }, line)));
+  // Ближе к краю сектор шире, поэтому двухстрочные подписи смещены от центра.
+  const shift = cls === 'tone__label' ? 13 : 7;
+  const { x, y, rotate } = radialLabel(lines.length > 1 ? r + shift : r, angle);
+  return labelLines(lines, x, y, { class: lines.length > 1 ? cls + ' two-lines' : cls, transform: `rotate(${rotate} ${x} ${y})` });
+}
+
+function labelLines(lines, x, y, attrs) {
+  const node = svgEl('text', { x, y, ...attrs, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
+  // Пробел между строками сохраняет доступное имя составного тона.
+  lines.forEach((line, i) => node.append(i ? ' ' : '', svgEl('tspan', { x, dy: lines.length === 1 ? 0 : i === 0 ? '-0.5em' : '1em' }, line)));
   return node;
 }
 
@@ -119,9 +166,9 @@ function radialText(text, r, angle, maxChars, cls) {
 function toneLabel(d) {
   const parts = [`${capitalize(d.name)} (${d.group})`];
   if (state.varieties.length) {
-    for (const v of state.varieties) parts.push(PROFILES[v][d.id] ? `${v}: ${PROFILES[v][d.id].intensity} из 3` : `${v}: нет`);
+    for (const v of state.varieties) parts.push(PROFILES[v][d.id] ? `${v}: ${PROFILES[v][d.id].intensity} из 3` : `${v}: не указан`);
   } else {
-    const n = holders(d.id).length;
+    const n = holders.get(d.id).length;
     parts.push(n ? `встречается у ${n} ${plural(n, ['сорта', 'сортов', 'сортов'])}` : 'не встречается в источниках');
   }
   return parts.join('; ');
@@ -129,9 +176,9 @@ function toneLabel(d) {
 
 function updateWheel() {
   const selected = state.varieties;
-  for (const d of descriptors) {
+  for (const d of visibleTones) {
     const node = toneNodes.get(d.id);
-    const present = selected.length ? selected.some((v) => PROFILES[v][d.id]) : holders(d.id).length > 0;
+    const present = selected.length ? selected.some((v) => PROFILES[v][d.id]) : holders.get(d.id).length > 0;
     node.classList.toggle('is-present', present);
     node.classList.toggle('is-active', d.id === state.descriptor);
     node.setAttribute('aria-pressed', String(d.id === state.descriptor));
@@ -147,21 +194,28 @@ function updateWheel() {
     const inner = r0 + k * width;
     const g = svgEl('g', { class: `band series-${k + 1}`, 'aria-hidden': 'true' });
     g.append(svgEl('path', { d: arcPath(inner, inner + width - 2, 0, 359.99), class: 'band__track' }));
-    for (const [id, p] of Object.entries(PROFILES[v])) {
-      const d = BY_ID.get(id);
+    for (const d of visibleTones) {
+      const p = PROFILES[v][d.id];
+      if (!p) continue;
       const len = ((width - 2) * p.intensity) / 3;
       g.append(svgEl('path', { d: arcPath(inner, inner + len, d.start + 0.4, d.end - 0.4), class: 'band__bar' }));
     }
     bandsLayer.append(g);
   });
+}
 
+function updateLegend() {
+  const selected = state.varieties;
   const legend = $('#wheel-legend');
   legend.replaceChildren(...selected.map((v) => {
     const n = Object.keys(PROFILES[v]).length;
     return el('li', {}, el('span', { class: `swatch ${seriesClass(v)}`, 'aria-hidden': 'true' }), `${v} — `,
       n ? `${n} ${plural(n, TONE_WORDS)}` : 'нет данных');
   }));
-  if (selected.length) legend.append(el('li', { class: 'muted' }, 'длина полосы снаружи — интенсивность тона, 1–3'));
+  const hint = selected.length
+    ? 'Кольца идут от центра в порядке выбора сортов. Толщина полосы показывает интенсивность от 1 до 3.'
+    : 'Выделены тона, для которых есть описания в источниках.';
+  legend.append(el('li', { class: 'muted' }, hint));
 }
 
 // ── Подсказка при наведении и фокусе ─────────────────────────────────────
@@ -171,8 +225,8 @@ function showTip(id, clientX, clientY) {
   tip.replaceChildren(el('strong', {}, capitalize(d.name)), el('span', { class: 'muted' }, ` · ${d.group}`));
   const list = state.varieties.length
     ? state.varieties.map((v) => el('span', { class: 'tip__row' }, el('span', { class: `swatch ${seriesClass(v)}`, 'aria-hidden': 'true' }),
-      `${v}: ${PROFILES[v][id] ? `${PROFILES[v][id].intensity} из 3` : 'нет'}`))
-    : [el('span', { class: 'tip__row' }, (() => { const n = holders(id).length; return n ? `у ${n} ${plural(n, ['сорта', 'сортов', 'сортов'])}` : 'в источниках не встречается'; })())];
+      `${v}: ${PROFILES[v][id] ? `${PROFILES[v][id].intensity} из 3` : 'не указан'}`))
+    : [el('span', { class: 'tip__row' }, (() => { const n = holders.get(id).length; return n ? `у ${n} ${plural(n, ['сорта', 'сортов', 'сортов'])}` : 'в источниках не встречается'; })())];
   tip.append(...list);
   // координаты — от блока, внутри которого подсказка позиционируется (figure.wheel), а не от колеса:
   // колесо стоит по центру и с отступами, иначе подсказка уезжает от указателя
@@ -181,11 +235,12 @@ function showTip(id, clientX, clientY) {
   const rect = host.getBoundingClientRect();
   const x = Math.min(Math.max(clientX - rect.left - host.clientLeft, 8), host.clientWidth - tip.offsetWidth - 8);
   tip.style.left = `${x}px`;
-  tip.style.top = `${clientY - rect.top - host.clientTop + 16}px`;
+  const top = clientY + tip.offsetHeight + 20 > window.innerHeight ? clientY - tip.offsetHeight - 16 : clientY + 16;
+  tip.style.top = `${top - rect.top - host.clientTop}px`;
 }
 
 function tipForNode(node) {
-  const r = node.getBoundingClientRect();
+  const r = node.querySelector('text').getBoundingClientRect();
   showTip(node.dataset.id, r.left + r.width / 2, r.top + r.height / 2);
 }
 
@@ -202,12 +257,24 @@ function evidenceItem(e) {
 
 function renderDetails() {
   const id = state.descriptor;
+  const summary = $('#tone-summary');
+  summary.replaceChildren();
+  if (id) {
+    for (const v of state.varieties) {
+      const match = PROFILES[v][id];
+      summary.append(el('li', {}, el('span', { class: `swatch ${seriesClass(v)}`, 'aria-hidden': 'true' }),
+        el('strong', {}, v), match ? meter(match.intensity) : el('span', { class: 'muted' }, 'тон не указан')));
+    }
+  }
+  const jump = $('#wheel-jump');
+  jump.hidden = !id;
+  if (id) jump.textContent = `«${capitalize(BY_ID.get(id).name)}» · Подробнее ↓`;
   if (!id) {
     detailsBody.replaceChildren(el('p', { class: 'muted' }, 'Выберите тон на колесе — здесь появятся сорта, интенсивность, вещества, отвечающие за тон, и источники.'));
     return;
   }
   const d = BY_ID.get(id);
-  const list = holders(id);
+  const list = holders.get(id);
   const head = [el('p', { class: 'overline' }, `${shortCategory(d.category)} › ${d.group}`),
     el('h3', { class: 'details__title', id: 'details-tone', tabindex: '-1' }, capitalize(d.name))];
   if (!list.length) {
@@ -287,32 +354,136 @@ function updatePicker() {
     input.disabled = !on && full;
     input.nextElementSibling.querySelector('.picker__swatch').className = `picker__swatch swatch ${on ? seriesClass(input.value) : ''}`;
   }
-  $('#picker-count').textContent = `(${state.varieties.length} из ${MAX_COMPARE})`;
-  $('#picker-hint').textContent = full ? 'Выбрано три сорта — снимите отметку, чтобы выбрать другой.' : 'Можно выбрать до трёх.';
+  $('#picker-clear').hidden = !state.varieties.length;
+  $('#picker-count').textContent = `${state.varieties.length}/${MAX_COMPARE}`;
+  $('#picker-hint').textContent = full ? 'Выбрано три сорта — снимите отметку, чтобы выбрать другой.' : 'Число рядом с сортом — количество тонов.';
 }
 
 // ── Общая отрисовка и события ────────────────────────────────────────────
 
-function render() {
-  updatePicker();
-  updateWheel();
-  renderDetails();
-  renderProfile();
-  window.history.replaceState(null, '', window.location.pathname + writeAromaState(state) + window.location.hash);
+function syncUrl() {
+  const params = new URLSearchParams(writeAromaState(state));
+  if (manualView) params.set('g', group?.id ?? 'all');
+  const query = params.size ? '?' + params : '';
+  window.history.replaceState(null, '', window.location.pathname + query + window.location.hash);
 }
 
-function selectTone(id, { focus = false } = {}) {
-  state.descriptor = id;
+function changeVarieties(varieties) {
+  state.varieties = varieties;
+  tip.hidden = true;
+  const next = manualView ? group : defaultGroup();
+  if (group !== next) {
+    group = next;
+    buildWheel();
+  } else {
+    updateWheel();
+  }
+  updatePicker();
+  updateLegend();
+  renderDetails();
+  renderProfile();
+  syncUrl();
+}
+
+function showGroup(next, manual = true) {
+  tip.hidden = true;
+  group = next;
+  manualView = manual;
+  if (group && state.descriptor && GROUP_BY_TONE.get(state.descriptor) !== group) {
+    state.descriptor = null;
+    renderDetails();
+  }
+  buildWheel();
+  syncUrl();
+}
+
+function moveGroup(step) {
+  const index = group ? groups.indexOf(group) : (step > 0 ? -1 : 0);
+  showGroup(groups[(index + step + groups.length) % groups.length]);
+}
+
+function moveFocus(id) {
+  if (id === focusId) return;
+  toneNodes.get(focusId).setAttribute('tabindex', '-1');
   focusId = id;
-  render();
-  if (focus) toneNodes.get(id).focus();
+  toneNodes.get(id).setAttribute('tabindex', '0');
+}
+
+// При смене тона профили, легенда и геометрия не меняются.
+function selectTone(id) {
+  if (!toneNodes.has(id)) showGroup(GROUP_BY_TONE.get(id));
+  moveFocus(id);
+  tip.hidden = true;
+  if (state.descriptor === id) return;
+  const previous = toneNodes.get(state.descriptor);
+  if (previous) {
+    previous.classList.remove('is-active');
+    previous.setAttribute('aria-pressed', 'false');
+  }
+  state.descriptor = id;
+  const node = toneNodes.get(id);
+  node.classList.add('is-active');
+  node.setAttribute('aria-pressed', 'true');
+  renderDetails();
+  syncUrl();
+}
+
+function searchTones() {
+  const matches = findTones(descriptors, search.value);
+  results.hidden = !search.value.trim();
+  $('#search-status').textContent = results.hidden ? '' : `Найдено тонов: ${matches.length}`;
+  results.replaceChildren(...matches.map((d) =>
+    el('button', { type: 'button', 'data-match': d.id }, capitalize(d.name), el('span', { class: 'muted' }, d.group))));
+  if (!results.hidden && !matches.length) results.textContent = 'Тоны не найдены. Проверьте написание.';
+  results.scrollTop = 0;
+}
+
+function clearSearch() {
+  search.value = '';
+  searchTones();
+}
+
+function openMatch(id) {
+  clearSearch();
+  if (GROUP_BY_TONE.get(id) !== group || !manualView) showGroup(GROUP_BY_TONE.get(id));
+  toneNodes.get(id).focus();
+  selectTone(id);
 }
 
 function bindEvents() {
+  compactView.addEventListener('change', () => {
+    if (!manualView) showGroup(defaultGroup(), false);
+  });
+  groupSelect.addEventListener('change', () => showGroup(groups.find((g) => g.id === groupSelect.value) ?? null));
+  $('#group-prev').addEventListener('click', () => moveGroup(-1));
+  $('#group-next').addEventListener('click', () => moveGroup(1));
+  search.addEventListener('input', searchTones);
+  search.addEventListener('keydown', (e) => {
+    const first = results.querySelector('button');
+    if (e.key === 'Enter' && first && !e.isComposing) openMatch(first.dataset.match);
+    if (e.key === 'ArrowDown' && first) { e.preventDefault(); first.focus(); }
+  });
+  results.addEventListener('click', (e) => {
+    const match = e.target.closest('[data-match]');
+    if (match) openMatch(match.dataset.match);
+  });
+  results.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { clearSearch(); search.focus(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); (e.target.previousElementSibling ?? search).focus(); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); e.target.nextElementSibling?.focus(); }
+  });
+  $('#wheel-jump').addEventListener('click', (e) => {
+    e.preventDefault();
+    $('#details-tone')?.focus({ preventScroll: true });
+    $('#details').scrollIntoView({ block: 'start' });
+  });
+  $('#picker-clear').addEventListener('click', () => {
+    changeVarieties([]);
+    $('#picker-list input').focus();
+  });
   $('#picker-list').addEventListener('change', (e) => {
     const v = e.target.value;
-    state.varieties = e.target.checked ? [...state.varieties, v].slice(0, MAX_COMPARE) : state.varieties.filter((x) => x !== v);
-    render();
+    changeVarieties(e.target.checked ? [...state.varieties, v].slice(0, MAX_COMPARE) : state.varieties.filter((x) => x !== v));
   });
 
   svg.addEventListener('click', (e) => {
@@ -322,35 +493,34 @@ function bindEvents() {
   svg.addEventListener('keydown', (e) => {
     const node = e.target.closest('.tone');
     if (!node) return;
-    const i = descriptors.findIndex((d) => d.id === node.dataset.id);
+    if (e.key === 'Escape') { tip.hidden = true; return; }
+    const i = visibleTones.findIndex((d) => d.id === node.dataset.id);
     const moves = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
     let next = null;
-    if (e.key in moves) next = descriptors[(i + moves[e.key] + descriptors.length) % descriptors.length];
-    else if (e.key === 'Home') next = descriptors[0];
-    else if (e.key === 'End') next = descriptors.at(-1);
+    if (Object.hasOwn(moves, e.key)) next = visibleTones[(i + moves[e.key] + visibleTones.length) % visibleTones.length];
+    else if (e.key === 'Home') next = visibleTones[0];
+    else if (e.key === 'End') next = visibleTones.at(-1);
     else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      selectTone(node.dataset.id, { focus: true });
+      selectTone(node.dataset.id);
       return;
     }
     if (!next) return;
     e.preventDefault();
-    node.setAttribute('tabindex', '-1');
-    focusId = next.id;
-    const target = toneNodes.get(next.id);
-    target.setAttribute('tabindex', '0');
-    target.focus();
+    moveFocus(next.id);
+    toneNodes.get(next.id).focus();
   });
+  // Подсказка привязана к сектору. Движение внутри него не требует работы с DOM.
   svg.addEventListener('pointerover', (e) => {
     const node = e.target.closest('.tone');
-    if (node) showTip(node.dataset.id, e.clientX, e.clientY);
-  });
-  svg.addEventListener('pointermove', (e) => {
-    const node = e.target.closest('.tone');
-    if (node && !tip.hidden) showTip(node.dataset.id, e.clientX, e.clientY);
+    if (e.pointerType === 'touch' || !node) tip.hidden = true;
+    else if (!node.contains(e.relatedTarget)) tipForNode(node);
   });
   svg.addEventListener('pointerleave', () => { tip.hidden = true; });
-  svg.addEventListener('focusin', (e) => { const node = e.target.closest('.tone'); if (node) tipForNode(node); });
+  svg.addEventListener('focusin', (e) => {
+    const node = e.target.closest('.tone:focus-visible');
+    if (node) tipForNode(node);
+  });
   svg.addEventListener('focusout', () => { tip.hidden = true; });
 
   // «Сравнить» в подробностях и тона в текстовой версии
@@ -359,8 +529,7 @@ function bindEvents() {
     // иначе он падает в начало страницы и пользователь клавиатуры теряет место
     const add = e.target.closest('[data-add]');
     if (add && state.varieties.length < MAX_COMPARE) {
-      state.varieties = [...state.varieties, add.dataset.add];
-      render();
+      changeVarieties([...state.varieties, add.dataset.add]);
       $('#details-tone')?.focus();
     }
     const tone = e.target.closest('[data-tone]');
@@ -374,7 +543,18 @@ function bindEvents() {
 
 // ── Запуск ───────────────────────────────────────────────────────────────
 
+groupSelect.append(el('option', { value: 'all' }, `Всё колесо · ${descriptors.length} тонов`));
+for (const category of categories) {
+  const optgroup = el('optgroup', { label: category.name });
+  for (const g of category.groups) optgroup.append(el('option', { value: g.id }, g.name));
+  groupSelect.append(optgroup);
+}
+box.append(svg);
 buildWheel();
 buildPicker();
+updatePicker();
+updateLegend();
+renderDetails();
+renderProfile();
 bindEvents();
-render();
+syncUrl();

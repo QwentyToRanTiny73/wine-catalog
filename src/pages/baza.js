@@ -1,8 +1,11 @@
 // /baza/ — единственная таблица образцов.
 // Данные выводятся только через textContent; innerHTML — лишь для постоянных SVG-иконок.
+import { initStats } from './stats.js';
+import { initComparison } from './comparison.js';
+import { el } from '../lib/dom.js';
 import data from '../data/samples.json';
 import notes from '../data/notes.json';   // пометки к образцам: номер → [{ field, text }] (scripts/build_notes.py)
-import { filterSamples, sortSamples, filterOptions, readState, writeState, SELECT_FILTERS, DEFAULT_STATE } from '../lib/query.js';
+import { filterSamples, sortSamples, filterOptions, optionCounts, readState, writeState, SELECT_FILTERS, DEFAULT_STATE } from '../lib/query.js';
 import { formatNumber, varietyLabel, plural, sampleTitle, sampleNumber, isEmpty, capitalize } from '../lib/format.js';
 import { COLUMNS } from '../lib/columns.js';
 import { BLOCKS, colorKey, SAMPLE_WORDS } from '../lib/domain.js';
@@ -30,18 +33,6 @@ let state = readState(window.location.search);
 let opener = null;
 
 // ── Маленькие помощники для DOM ──────────────────────────────────────────
-
-/** Элемент с атрибутами; дети-строки становятся текстом (никакого HTML из данных). */
-function el(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === false || v === null || v === undefined) continue;
-    if (k === 'class') node.className = v;
-    else node.setAttribute(k, v === true ? '' : String(v));
-  }
-  node.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
-  return node;
-}
 
 /** Иконка из постоянной строки (не данные): разбирается один раз, дальше — копии. */
 const iconCache = new Map();
@@ -157,8 +148,23 @@ function fillSelects() {
   }
 }
 
+function updateCounts() {
+  for (const [key, filter] of Object.entries(SELECT_FILTERS)) {
+    const counts = optionCounts(SAMPLES, state, key);
+    for (const option of form.elements[key].options) {
+      const value = option.value;
+      if (!value) continue;
+      const label = filter.capitalize ? capitalize(value) : value;
+      const text = `${label} (${counts.get(value) ?? 0})`;
+      if (option.text !== text) option.text = text;
+    }
+  }
+}
+
 function render() {
+  updateCounts();
   const rows = sortSamples(filterSamples(SAMPLES, state), state.sort, state.dir);
+  stats.update(rows);
   tbody.replaceChildren(...rows.map((s) => ROWS.get(s.id)));
 
   table.hidden = rows.length === 0;
@@ -176,7 +182,12 @@ function render() {
 }
 
 function syncUrl() {
-  const url = window.location.pathname + writeState(state) + window.location.hash;
+  const params = new URLSearchParams(writeState(state));
+  const metric = stats.metric();
+  if (metric) params.set('metric', metric);
+  const pair = comparison.query();
+  if (pair) params.set('compare', pair);
+  const url = window.location.pathname + (params.size ? '?' + params : '') + window.location.hash;
   window.history.replaceState(null, '', url);
 }
 
@@ -244,6 +255,8 @@ function openSample(id, trigger) {
     syncUrl();
     return;
   }
+  dialog.returnValue = '';
+  $('#dlg-compare span').textContent = comparison.actionLabel(id);
   $('#dlg-number').textContent = sampleTitle(s);
   $('#dlg-title').textContent = varietyLabel(s);
   $('#dlg-meta').textContent = [s.harvestYear && `урожай ${s.harvestYear}`, s.color, s.productType].filter(Boolean).join(' · ');
@@ -262,6 +275,11 @@ function openSample(id, trigger) {
 function onDialogClose() {
   const id = state.id;
   state.id = null;
+  if (dialog.returnValue === 'compare') {
+    opener = null;
+    comparison.add(id);
+    return;
+  }
   syncUrl();
   // возврат фокуса туда, откуда открыли (или на кнопку строки, если карточка открыта по ссылке)
   const target = opener?.isConnected ? opener : tbody.querySelector(`[data-open="${id}"]`);
@@ -303,6 +321,7 @@ function bindEvents() {
     if (row) openSample(Number(row.dataset.id), row.querySelector('.row-open'));
   });
 
+  $('#dlg-compare').addEventListener('click', () => dialog.close('compare'));
   $('#dlg-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', onDialogClose);
   // щелчок по затемнённому фону закрывает карточку; если выделяли текст и отпустили мышь на фоне — нет
@@ -313,6 +332,9 @@ function bindEvents() {
 
 // ── Запуск ───────────────────────────────────────────────────────────────
 
+const metrics = data.fields.filter((f) => f.block === BLOCKS.analytic && (f.type === 'number' || f.type === 'int'));
+const comparison = initComparison({ byId: BY_ID, metrics, notes, syncUrl });
+const stats = initStats(metrics, syncUrl);
 buildHead();
 fillSelects();
 bindEvents();

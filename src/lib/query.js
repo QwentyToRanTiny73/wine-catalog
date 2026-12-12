@@ -40,11 +40,11 @@ function searchText(s) {
 
 /** Образцы, подходящие под все фильтры. Поиск: все слова запроса должны встретиться. */
 export function filterSamples(samples, state) {
-  const words = normalizeText(state.q).split(' ').filter(Boolean);
+  const words = normalizeText(state.q).replace(/№ *(?=\d)/g, '№').split(' ').filter(Boolean);
   const active = Object.entries(SELECT_FILTERS).filter(([key]) => state[key]);
   return samples.filter((s) =>
     active.every(([key, f]) => f.values(s).includes(state[key])) &&
-    words.every((w) => searchText(s).includes(w)));
+    words.every((w) => /^№\d+$/.test(w) ? sampleNumber(s) === w.slice(1) : searchText(s).includes(w)));
 }
 
 const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
@@ -66,10 +66,16 @@ export function sortSamples(samples, sortKey, dir) {
 }
 
 /** Варианты для списков фильтров со счётчиками (купаж считается в каждом своём сорте). */
+// Для каждого списка считаем совпадения при замене текущего значения.
+export function optionCounts(samples, state, key) {
+  const matches = filterSamples(samples, { ...state, [key]: '' });
+  return countBy(matches.flatMap((s) => [...new Set(SELECT_FILTERS[key].values(s))]));
+}
+
 export function filterOptions(samples) {
   const out = {};
-  for (const [key, filter] of Object.entries(SELECT_FILTERS)) {
-    const counts = countBy(samples.flatMap((s) => [...new Set(filter.values(s))]));
+  for (const key of Object.keys(SELECT_FILTERS)) {
+    const counts = optionCounts(samples, DEFAULT_STATE, key);
     const values = [...counts.keys()].sort(key === 'year' ? (a, b) => Number(b) - Number(a) : collator.compare);
     out[key] = values.map((value) => ({ value, count: counts.get(value) }));
   }

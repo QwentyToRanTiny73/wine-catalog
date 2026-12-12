@@ -21,12 +21,51 @@
       </div>
 
       <div class="container">
+        <details class="analysis" id="comparison">
+          <summary><!--@icon scales-->Сравнить образцы <span id="pair-count"></span><!--@icon arrowRight--></summary>
+          <div class="analysis__body">
+            <div class="pair">
+              <div>
+                <label for="pair-a">Образец А</label>
+                <select id="pair-a" aria-describedby="pair-meta-a"></select>
+                <p id="pair-meta-a"></p>
+              </div>
+              <div>
+                <label for="pair-b">Образец Б</label>
+                <select id="pair-b" aria-describedby="pair-meta-b"></select>
+                <p id="pair-meta-b"></p>
+              </div>
+            </div>
+            <div class="pair-tools">
+              <button class="button button--ghost" type="button" id="pair-swap">Поменять местами</button>
+              <button class="button button--ghost" type="button" id="pair-clear">Очистить</button>
+              <label><input id="paired-only" type="checkbox" /> Только с данными у обоих</label>
+            </div>
+            <p id="pair-status" role="status"></p>
+            <div id="pair-output" hidden>
+              <p class="pair-guide">Разность = Б − А. Для спирта она указана в процентных пунктах. Прочерк означает, что данных нет.</p>
+              <table class="pair-table" role="table">
+                <caption class="visually-hidden">Аналитические показатели двух образцов и разность значений</caption>
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th role="columnheader" scope="col">Показатель</th>
+                    <th role="columnheader" scope="col" id="pair-head-a">А</th>
+                    <th role="columnheader" scope="col" id="pair-head-b">Б</th>
+                    <th role="columnheader" scope="col">Б − А</th>
+                  </tr>
+                </thead>
+                <tbody role="rowgroup" id="pair-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+
         <form class="filters" id="filters" role="search" aria-label="Поиск и фильтры образцов">
           <div class="filters__field filters__field--search">
             <label for="f-q">Поиск</label>
             <div class="input-icon">
               <!--@icon search-->
-              <input id="f-q" name="q" type="search" autocomplete="off" placeholder="Сорт, район, производитель, номер…" />
+              <input id="f-q" name="q" type="search" autocomplete="off" maxlength="200" aria-describedby="search-tip" placeholder="Сорт, район, производитель…" />
             </div>
           </div>
           <div class="filters__field">
@@ -56,7 +95,25 @@
           <div class="filters__actions">
             <button class="button button--ghost" type="reset"><!--@icon reset-->Сбросить</button>
           </div>
+          <p id="search-tip" class="filters__tip">Для точного поиска введите <strong>№29</strong>. Числа в скобках показывают, сколько образцов останется при выборе варианта.</p>
         </form>
+
+        <details class="analysis stats" id="stats">
+          <summary><!--@icon chart-->Статистика выборки<!--@icon arrowRight--></summary>
+          <div class="analysis__body stats-layout">
+            <div>
+              <label for="stats-metric">Показатель</label>
+              <select id="stats-metric"></select>
+              <p id="stats-count" role="status"></p>
+              <dl class="stats-values" id="stats-values"></dl>
+              <p class="stats-guide">Расчёт по текущим фильтрам. Каждый образец учитывается один раз. Пропуски исключены. При чётном числе измерений медиана равна среднему двух центральных значений.</p>
+            </div>
+            <figure class="distribution" id="distribution">
+              <figcaption id="distribution-title"></figcaption>
+              <ol id="distribution-bars"></ol>
+            </figure>
+          </div>
+        </details>
 
         <div class="results-bar">
           <p id="result-count" class="results-bar__count" role="status" aria-live="polite"></p>
@@ -87,6 +144,7 @@
             <h2 id="dlg-title"></h2>
             <p class="sample-dialog__meta" id="dlg-meta"></p>
             <p class="sample-dialog__aroma" id="dlg-aroma"></p>
+            <button type="button" class="button button--ghost" id="dlg-compare"><!--@icon scales--><span></span></button>
           </div>
           <button class="icon-button" type="button" id="dlg-close" aria-label="Закрыть карточку образца"><!--@icon close--></button>
         </header>

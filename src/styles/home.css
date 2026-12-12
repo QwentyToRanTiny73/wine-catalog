@@ -72,6 +72,11 @@
 
 /* ── 3. Что в базе: графики ───────────────────────────────────────────── */
 .overview { display: grid; gap: 1rem; }
+.overview > .panel { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 23rem) {
+  .overview > .panel { padding-inline: 0.5rem; }
+  .columns .column__year { font-size: 0.75rem; }
+}
 @media (min-width: 56rem) { .overview { grid-template-columns: 1.35fr 1fr; } }
 .chart { margin: 0; }
 .chart__title { font-weight: 600; color: var(--text); margin-bottom: 1rem; }
