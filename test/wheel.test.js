@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { layout, polar, arcPath, radialLabel, splitLabel, readAromaState, writeAromaState, MAX_COMPARE } from '../src/lib/wheel.js';
+import { layout, expandGroup, findTones, polar, arcPath, radialLabel, splitLabel, readAromaState, writeAromaState, MAX_COMPARE } from '../src/lib/wheel.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('../src/data/aroma/taxonomy.json', import.meta.url), 'utf-8'));
 
@@ -50,4 +50,28 @@ test('состояние в адресе: туда и обратно, мусор
   assert.equal(messy.varieties.length, MAX_COMPARE);
   assert.deepEqual(messy.varieties, ['Сира', 'Мерло', 'Шардоне']);
   assert.equal(messy.descriptor, null);
+});
+
+test('все группы раскрываются на полный круг без изменения исходной раскладки', () => {
+  const { categories, descriptors } = layout(taxonomy);
+  const original = structuredClone(descriptors);
+  const ids = [];
+  for (const group of categories.flatMap((c) => c.groups)) {
+    const tones = expandGroup(group);
+    assert.equal(tones[0].start, 0);
+    assert.equal(tones.at(-1).end, 360);
+    for (let i = 1; i < tones.length; i++) assert.equal(tones[i - 1].end, tones[i].start);
+    ids.push(...tones.map((d) => d.id));
+  }
+  assert.deepEqual(ids, original.map((d) => d.id));
+  assert.deepEqual(descriptors, original);
+});
+
+test('поиск тонов по нескольким словам, названию группы, е и ё', () => {
+  const { descriptors } = layout(taxonomy);
+  const find = (q) => findTones(descriptors, q).map((d) => d.name);
+  assert.deepEqual(find('  СМОРОДИНА   черная  '), ['чёрная смородина']);
+  assert.ok(find('темные ягоды').includes('ежевика'));
+  assert.deepEqual(find('   '), []);
+  assert.deepEqual(find('несуществующий'), []);
 });

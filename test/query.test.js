@@ -1,7 +1,7 @@
 // Проверка логики /baza/: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filterSamples, sortSamples, filterOptions, readState, writeState, DEFAULT_STATE } from '../src/lib/query.js';
+import { filterSamples, sortSamples, filterOptions, optionCounts, readState, writeState, DEFAULT_STATE } from '../src/lib/query.js';
 import { formatNumber, plural, varietyLabel, sampleTitle } from '../src/lib/format.js';
 
 const S = [
@@ -100,4 +100,21 @@ test('поиск «б/н» находит образцы без номера; п
 test('заголовок карточки', () => {
   assert.equal(sampleTitle(S[0]), 'Образец № 1');
   assert.equal(sampleTitle(NONUM), 'Образец без номера');
+});
+
+test('№ задаёт точный лабораторный номер, остальные слова и фильтры сохраняются', () => {
+  const samples = [...S, { ...S[0], id: 8, labNumber: 11 }];
+  const find = (q, extra) => ids(filterSamples(samples, st({ q, ...extra })));
+  assert.deepEqual(find('№1'), [1]);
+  assert.deepEqual(find('мерло № 11'), [8]);
+  assert.deepEqual(find('№8'), []);
+  assert.deepEqual(find('№1', { year: '2020' }), []);
+  assert.deepEqual(find('2019'), [1, 3, 8]);
+});
+
+test('числа учитывают поиск, купажи и все фильтры кроме заменяемого', () => {
+  const state = st({ q: 'мерло', year: '2020', variety: 'Мерло' });
+  assert.deepEqual(optionCounts(S, state, 'year'), new Map([['2019', 1], ['2020', 1]]));
+  assert.deepEqual(optionCounts(S, state, 'variety'), new Map([['Мерло', 1], ['Каберне-Совиньон', 1]]));
+  assert.equal(optionCounts(S, st({ q: '№99' }), 'color').size, 0);
 });

@@ -4,8 +4,11 @@
 // На каждой странице, на ширине 390 и 1366 px:
 //   - axe-core: 0 нарушений critical и serious (WCAG 2.2 A/AA);
 //   - нет ошибок JavaScript и битых запросов; страница не прокручивается вбок.
-// На /baza/: сортировка с клавиатуры и aria-sort, карточка образца (<dialog>):
+// Ширина страницы дополнительно проверяется на 320 и 768 px.
+// На /baza/: точный поиск, сравнение образцов, сводка по фильтрам,
+//   сортировка с клавиатуры и aria-sort, карточка образца (<dialog>):
 //   фокус внутри, Esc закрывает, фокус возвращается; axe с открытой карточкой.
+// На /aromaty/: поиск тона, группы и сохранение полос при выборе тона.
 // Вес /baza/: не больше 233 КБ переданных байт (CDP, кэш выключен, gzip как на GitHub Pages).
 // Колесо ароматов: всё, что /aromaty/ грузит сверх общего с главной, — не больше 50 КБ.
 //
@@ -91,9 +94,13 @@ async function checkPage(browser, origin, path, width) {
   page.on('response', (r) => { if (r.status() >= 400 && r.url().startsWith(origin)) errors.push(`${r.status()} ${r.url()}`); });
   await page.goto(origin + path, { waitUntil: 'networkidle' });
 
-  if (errors.length) fail(`${label}: ${errors.join(' | ')}`); else pass(`${label}: нет ошибок JS и битых запросов`);
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  if (overflow > 0) fail(`${label}: страница шире экрана на ${overflow}px`); else pass(`${label}: нет прокрутки вбок`);
+  for (const viewport of width === 390 ? [320, width] : [768, width]) {
+    await page.setViewportSize({ width: viewport, height: 900 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const screen = '/' + path + ' @' + viewport + 'px';
+    if (overflow > 0) fail(screen + ': страница шире экрана на ' + overflow + 'px');
+    else pass(screen + ': нет прокрутки вбок');
+  }
   const meta = await page.evaluate(() => ({
     title: document.title,
     description: document.querySelector('meta[name=description]')?.content,
@@ -105,6 +112,7 @@ async function checkPage(browser, origin, path, width) {
   await runAxe(page, label);
   if (path === 'baza/') await checkBaza(page, label, width);
   if (path === 'aromaty/') await checkAromaty(page, label);
+  if (errors.length) fail(`${label}: ${errors.join(' | ')}`); else pass(`${label}: нет ошибок JS и битых запросов`);
   await context.close();
 }
 
@@ -112,6 +120,21 @@ async function checkBaza(page, label, width) {
   const rows = await page.locator('#samples-body tr').count();
   if (rows < 1) { fail(`${label}: таблица пустая`); return; }
   pass(`${label}: строк в таблице — ${rows}`);
+
+  await page.locator('#stats summary').click();
+  await page.locator('#stats-metric').selectOption('ph');
+  const search = page.locator('#f-q');
+  const number = await page.locator('#samples-body .row-open').first().textContent();
+  await search.fill('№ ' + number);
+  await page.waitForFunction((q) => new URLSearchParams(location.search).get('q') === q, '№ ' + number);
+  const numbers = await page.locator('#samples-body .row-open').allTextContents();
+  if (numbers.length !== 1 || numbers[0] !== number) fail(label + ': ошибка точного поиска');
+  else pass(label + ': точный поиск по номеру');
+  const size = await page.locator('#stats-count').textContent();
+  if (!size.includes('из 1 ·')) fail(label + ': сводка не учла поиск');
+  else pass(label + ': статистика учитывает фильтры');
+  await page.locator('#filters [type=reset]').click();
+  await page.waitForFunction((n) => document.querySelectorAll('#samples-body tr').length === n, rows);
 
   if (width > 640) {
     // сортировка с клавиатуры: Tab до кнопки заголовка «Год», Enter
@@ -137,6 +160,54 @@ async function checkBaza(page, label, width) {
   const closed = await page.evaluate(() => !document.querySelector('#sample-dialog').open);
   const back = await page.evaluate(() => document.activeElement?.classList.contains('row-open'));
   if (!closed || !back) fail(`${label}: Esc не закрыл карточку или фокус не вернулся`); else pass(`${label}: Esc закрывает, фокус возвращается`);
+
+  // А из карточки, Б из списка. Сравнение независимо от сортировки строк.
+  const [a, b] = await page.locator('#samples-body tr').evaluateAll((rs) => rs.slice(0, 2).map((row) => row.dataset.id));
+  await first.click();
+  await page.locator('#dlg-compare').click();
+  await page.locator('#pair-b').selectOption(b);
+  const delta = page.locator('[data-metric="alcohol"] td:last-child');
+  const before = await delta.textContent();
+  await page.locator('#pair-swap').click();
+  const after = await delta.textContent();
+  const numberOf = (text) => Number(text.replace('−', '-').replace(',', '.'));
+  if (numberOf(before) !== -numberOf(after)) fail(label + ': ошибка разности Б − А');
+  else pass(label + ': при перестановке меняется знак разности');
+  await page.reload({ waitUntil: 'networkidle' });
+  if (await page.locator('#pair-a').inputValue() !== b || await page.locator('#pair-b').inputValue() !== a ||
+      await page.locator('#stats-metric').inputValue() !== 'ph' || !await page.locator('#distribution').isVisible()) {
+    fail(label + ': пара или сводка не восстановлены из адреса');
+  } else pass(label + ': пара и показатель восстановлены из адреса');
+  await page.locator('#paired-only').check();
+  if (await page.locator('#pair-rows .visually-hidden').count() || !await page.locator('[data-metric]').count()) {
+    fail(label + ': фильтр парных измерений');
+  } else pass(label + ': парные измерения без пропусков');
+  await runAxe(page, label + ' [сравнение и статистика]');
+  await page.locator('#comparison summary').click();
+  await page.locator('[name=mode][value=groups]').check();
+  await page.locator('#stats-group').selectOption('variety');
+  const grouped = await page.locator('.group-count').allTextContents();
+  if (grouped.reduce((n, text) => n + Number(text.split('/')[1]), 0) !== rows) fail(label + ': неверный размер групп');
+  else pass(label + ': каждый образец учтён в одной группе');
+  await runAxe(page, label + ' [сравнение групп]');
+
+  await page.locator('[name=mode][value=correlation]').check();
+  await page.locator('#stats-y').selectOption('titratedAcidity');
+  await page.reload({ waitUntil: 'networkidle' });
+  const points = await page.locator('.plot-dot').count();
+  if (!points || points !== await page.locator('#plot-sample option').count() ||
+      await page.locator('#stats-correlation dd').count() !== 2) fail(label + ': не восстановилась корреляция');
+  else pass(label + ': диаграмма и два коэффициента восстановлены по ссылке');
+  await page.locator('#plot-sample').selectOption({ index: 1 });
+  await page.locator('.point-picker button').click();
+  if (!await page.locator('#sample-dialog').isVisible()) fail(label + ': карточка из диаграммы не открылась');
+  else pass(label + ': переход из диаграммы в карточку');
+  await page.keyboard.press('Escape');
+  await runAxe(page, label + ' [корреляция]');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#export-xlsx').click()]);
+  if (await file.failure() || !file.suggestedFilename().endsWith('.xlsx')) fail(label + ': ошибка выгрузки Excel');
+  else pass(label + ': скачивание Excel');
+
 }
 
 async function checkAromaty(page, label) {
@@ -145,12 +216,29 @@ async function checkAromaty(page, label) {
   const bands = await page.locator('.bands .band').count();
   if (bands !== 1) fail(`${label}: после выбора сорта нет полосы на колесе`); else pass(`${label}: выбор сорта рисует полосу`);
   // клавиатура: фокус на колесе, стрелка — соседний тон, Enter — подробности
+  const band = await page.locator('.band').first().elementHandle();
   await page.locator('.tone[tabindex="0"]').focus();
   await page.keyboard.press('ArrowRight');
   const focused = await page.evaluate(() => document.activeElement?.dataset?.id);
   await page.keyboard.press('Enter');
   const shown = await page.locator('#details-body .details__title').textContent().catch(() => '');
   if (!focused || !shown) fail(`${label}: стрелка/Enter на колесе не работают`); else pass(`${label}: колесо с клавиатуры — «${shown}»`);
+  if (!await band.evaluate((node) => node.isConnected)) fail(label + ': при смене тона заново создана полоса');
+  else pass(label + ': смена тона сохраняет полосу сорта');
+  await page.locator('#tone-search').fill('черная смородина');
+  await page.locator('#tone-search').press('Enter');
+  if (await page.locator('#details-tone').textContent() !== 'Чёрная смородина' ||
+      await page.locator('.wheel__svg.is-expanded .tone.is-active').count() !== 1) {
+    fail(label + ': поиск не открыл крупный вид найденного тона');
+  } else pass(label + ': поиск и раскрытие группы');
+  await page.locator('#group-next').click();
+  if (await page.locator('#details-tone').count()) fail(label + ': остались подробности из другой группы');
+  await page.locator('#wheel-group').selectOption('all');
+  if (await page.locator('.tone').count() !== 72) fail(label + ': потеряны тона в общем виде');
+  else pass(label + ': возврат ко всем 72 тонам');
+  await page.locator('.tone[tabindex="0"]').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
   // сорт без данных — сообщение в текстовой версии
   await page.locator('#picker-list input[value="Красень"]').check();
   const msg = await page.locator('#profile').textContent();
@@ -209,7 +297,7 @@ const pages = PAGES.map((p) => p.path);
 if (shotsDir) await mkdir(shotsDir, { recursive: true });
 
 console.log(`Проверка: ${origin} — страницы: ${pages.map((p) => `/${p}`).join(', ')}`);
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 try {
   for (const path of pages) for (const width of WIDTHS) await checkPage(browser, origin, path, width);
   await measureWeight(browser, origin);

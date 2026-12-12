@@ -13,12 +13,11 @@
         <p class="section-tag section-tag--sand">Ароматы</p>
         <h1>Колесо ароматов</h1>
         <p class="lead">
-          Органолептические профили сортов: какие тона характерны для сорта, насколько ярко и какие вещества за них отвечают.
-          Выберите до трёх сортов, чтобы сравнить их.
+          Сравните до трёх сортов. Выберите группу, чтобы рассмотреть тона крупнее, или найдите тон по названию.
         </p>
         <p class="notice notice--source"><!--@icon info-->
-          <span>Дескрипторы собраны из открытых источников и до проверки лабораторией помечены «интернет, проверить».
-          У каждого тона указана цитата и ссылка на источник.</span>
+          <span>Профили описывают сорта по открытым источникам. Для конкретного образца аромат может отличаться.
+          Пометка «интернет, проверить» означает, что лаборатория ещё не проверила источник.</span>
         </p>
         <noscript>
           <p class="notice">Колесо ароматов и профили сортов строятся в браузере — включите JavaScript.</p>
@@ -30,17 +29,36 @@
           <legend class="picker__legend">Сорта для сравнения <span class="picker__count" id="picker-count"></span></legend>
           <p class="picker__hint muted" id="picker-hint">Можно выбрать до трёх.</p>
           <div class="picker__list" id="picker-list"></div>
+          <button type="button" class="link-button" id="picker-clear" hidden>Снять все отметки</button>
         </fieldset>
 
         <figure class="wheel panel">
           <figcaption class="visually-hidden" id="wheel-title">Колесо ароматов: категории, группы и тона</figcaption>
+          <div class="wheel__tools">
+            <div class="tone-search">
+              <label for="tone-search">Найти тон</label>
+              <input type="search" id="tone-search" placeholder="Например, смородина" autocomplete="off" maxlength="80" aria-controls="tone-results" />
+              <div id="tone-results" hidden></div>
+              <span class="visually-hidden" role="status" id="search-status"></span>
+            </div>
+            <div>
+              <label for="wheel-group">Группа ароматов</label>
+              <div class="group-controls">
+                <button type="button" id="group-prev" aria-label="Предыдущая группа"><!--@icon arrowRight--></button>
+                <select id="wheel-group"></select>
+                <button type="button" id="group-next" aria-label="Следующая группа"><!--@icon arrowRight--></button>
+              </div>
+            </div>
+          </div>
           <div class="wheel__box" id="wheel-box"></div>
           <div class="wheel__tip" id="wheel-tip" hidden aria-hidden="true"></div>
-          <p class="wheel__help muted" id="wheel-help">Наведите или перейдите клавишей Tab на тон; стрелки — соседний тон, Enter — подробности.</p>
+          <a class="wheel__jump" id="wheel-jump" href="#details" hidden></a>
+          <ul class="wheel__legend" id="tone-summary" aria-live="polite"></ul>
           <ul class="wheel__legend" id="wheel-legend"></ul>
+          <p class="wheel__help muted" id="wheel-help">Нажмите на тон, чтобы увидеть источники. С клавиатуры используйте Tab, стрелки и Enter.</p>
         </figure>
 
-        <section class="details panel" id="details" aria-live="polite" aria-labelledby="details-title">
+        <section class="details panel" id="details" aria-labelledby="details-title">
           <h2 class="visually-hidden" id="details-title">Подробности о тоне</h2>
           <div id="details-body"></div>
         </section>
